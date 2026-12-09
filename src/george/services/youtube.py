@@ -75,6 +75,19 @@ ERROR_HINTS: tuple[tuple[str, str, bool], ...] = (
 )
 
 
+# Pauses before the 2nd and 3rd attempt of a download that failed with a temporary
+# error. YouTube regularly answers a request with HTTP 403 or drops the connection,
+# and a fresh attempt (with freshly extracted URLs) usually works.
+RETRY_BACKOFF_S: tuple[float, ...] = (2.0, 5.0)
+
+
+def is_retryable_download_error(message: str) -> bool:
+    """False for errors a retry can't fix (private, age-restricted, region-blocked, ...).
+    Everything else, including HTTP 403 and timeouts, is worth another attempt."""
+    lowered = message.lower()
+    return not any(needle in lowered for needle, text, _ in ERROR_HINTS if text != OUTDATED_HINT)
+
+
 class YtDlpOutdatedError(UserFacingError):
     """yt-dlp failed in a way that usually means YouTube changed and an update is needed."""
 
@@ -90,6 +103,7 @@ class Mp3Result:
     duration_s: int
     bitrate_kbps: int
     ytdlp_version: str
+    attempts: int = 1
 
 
 def normalize_youtube_url(raw: str) -> str | None:
@@ -169,11 +183,13 @@ class YouTubeService:
         ffmpeg_location: str | None = None,
         job_timeout_s: float = 600,
         updater: YtDlpUpdater | None = None,
+        retry_backoff_s: tuple[float, ...] = RETRY_BACKOFF_S,
     ) -> None:
         self.max_duration_s = max_duration_s
         self._ffmpeg_location = ffmpeg_location
         self._job_timeout_s = job_timeout_s
         self.updater = updater
+        self._retry_backoff_s = retry_backoff_s
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._active = 0
         self._idle = asyncio.Event()
@@ -250,6 +266,7 @@ class YouTubeService:
             "max_bytes": max_bytes,
             "max_duration_s": self.max_duration_s,
             "ffmpeg_location": self._ffmpeg_location,
+            "retry_backoff_s": list(self._retry_backoff_s),
         }
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -286,10 +303,22 @@ class YouTubeService:
             )
             raise UserFacingError("The conversion crashed :( The error was logged.") from None
 
+        failed_attempts = payload.get("failed_attempts") or []
         if not payload.get("ok"):
-            if payload.get("detail"):
-                log.info("MP3 job for %s failed: %s", url, payload["detail"])
+            log.warning(
+                "MP3 job for %s failed after %d attempt(s): %s",
+                url,
+                max(1, len(failed_attempts)),
+                payload.get("detail") or payload.get("message"),
+            )
             raise error_from_worker(payload)
+        if failed_attempts:
+            log.info(
+                "MP3 job for %s worked on attempt %d; earlier attempts failed with: %s",
+                url,
+                len(failed_attempts) + 1,
+                " | ".join(failed_attempts),
+            )
 
         return Mp3Result(
             path=Path(payload["path"]),
@@ -298,6 +327,7 @@ class YouTubeService:
             duration_s=int(payload["duration_s"]),
             bitrate_kbps=int(payload["bitrate_kbps"]),
             ytdlp_version=str(payload.get("ytdlp_version", "?")),
+            attempts=len(failed_attempts) + 1,
         )
 
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import time
 import traceback
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +23,12 @@ from yt_dlp.utils import DownloadError
 
 from george.errors import UserFacingError
 from george.services.youtube import (
+    RETRY_BACKOFF_S,
     YtDlpOutdatedError,
     choose_bitrate,
     explain_download_error,
     format_duration,
+    is_retryable_download_error,
 )
 
 log = logging.getLogger("george.worker")
@@ -62,14 +66,60 @@ def _base_opts(ffmpeg_location: str | None) -> dict[str, Any]:
     return opts
 
 
-def convert(
-    url: str, tmp: Path, max_bytes: int, max_duration_s: int, ffmpeg_location: str | None
+def _short(message: str) -> str:
+    return " ".join(message.split())[:300]
+
+
+def _clear(folder: Path) -> None:
+    """Remove partial downloads before another attempt."""
+    for child in folder.iterdir():
+        if child.name != "result.json" and child.is_file():
+            child.unlink(missing_ok=True)
+
+
+def _with_retries(
+    step: Callable[[], dict[str, Any]],
+    backoff_s: Sequence[float],
+    failed_attempts: list[str],
+    before_retry: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
-    try:
+    """Run one yt-dlp step; repeat it after a pause when it fails with an error that
+    a fresh attempt can fix (HTTP 403, timeouts, dropped connections, ...)."""
+    for attempt in range(len(backoff_s) + 1):
+        try:
+            return step()
+        except DownloadError as exc:
+            message = str(exc)
+            failed_attempts.append(_short(message))
+            if attempt >= len(backoff_s) or not is_retryable_download_error(message):
+                raise _with_detail(explain_download_error(message), exc) from exc
+            log.info(
+                "Attempt %d failed, retrying in %.0f s: %s",
+                attempt + 1,
+                backoff_s[attempt],
+                _short(message),
+            )
+            time.sleep(backoff_s[attempt])
+            before_retry()
+    raise AssertionError("unreachable")
+
+
+def convert(
+    url: str,
+    tmp: Path,
+    max_bytes: int,
+    max_duration_s: int,
+    ffmpeg_location: str | None,
+    backoff_s: Sequence[float] = RETRY_BACKOFF_S,
+    failed_attempts: list[str] | None = None,
+) -> dict[str, Any]:
+    failed = failed_attempts if failed_attempts is not None else []
+
+    def extract() -> dict[str, Any]:
         with yt_dlp.YoutubeDL(_base_opts(ffmpeg_location)) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except DownloadError as exc:
-        raise _with_detail(explain_download_error(str(exc)), exc) from exc
+            return ydl.extract_info(url, download=False)
+
+    info = _with_retries(extract, backoff_s, failed)
 
     if not info or info.get("_type") == "playlist":
         raise UserFacingError("Please send a link to a single video, not a playlist.")
@@ -108,11 +158,13 @@ def convert(
         ],
         "postprocessor_args": {"EmbedThumbnail": ["-id3v2_version", "3"]},
     }
-    try:
+
+    def download() -> dict[str, Any]:
+        # extract_info runs the extraction again, so every attempt gets fresh URLs.
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-    except DownloadError as exc:
-        raise _with_detail(explain_download_error(str(exc)), exc) from exc
+            return ydl.extract_info(url, download=True)
+
+    info = _with_retries(download, backoff_s, failed, before_retry=lambda: _clear(tmp))
 
     path = tmp / f"{info.get('id')}.mp3"
     if not path.is_file():
@@ -145,6 +197,7 @@ def main() -> int:
     logging.basicConfig(level=logging.DEBUG, stream=sys.stderr, format="%(message)s")
     job = json.loads(sys.stdin.read())
     tmp = Path(job["tmp"])
+    failed_attempts: list[str] = []
     result: dict[str, Any]
     try:
         data = convert(
@@ -153,6 +206,8 @@ def main() -> int:
             int(job["max_bytes"]),
             int(job["max_duration_s"]),
             job.get("ffmpeg_location"),
+            backoff_s=[float(x) for x in job.get("retry_backoff_s", RETRY_BACKOFF_S)],
+            failed_attempts=failed_attempts,
         )
         result = {"ok": True, **data}
     except UserFacingError as exc:
@@ -177,6 +232,7 @@ def main() -> int:
             "detail": repr(exc),
         }
     result["ytdlp_version"] = yt_dlp.version.__version__
+    result["failed_attempts"] = failed_attempts
     (tmp / "result.json").write_text(json.dumps(result), encoding="utf-8")
     return 0
 

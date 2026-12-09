@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 – fewer failed MP3 downloads
+
+### Fixed
+- YouTube often answers a download with HTTP 403 or drops the connection, and a second
+  try works. `$mp3` now retries such temporary errors itself (up to 3 attempts, 2 s and
+  5 s apart, with freshly extracted URLs and partial files removed), instead of failing.
+  Errors a retry can't fix (private, age-restricted, region-blocked, ...) are reported
+  right away. Every failed attempt is logged with yt-dlp's real error message.
+
 ## 1.3.0 – right-click menu, replies, animated ASCII
 
 ### Added

@@ -12,8 +12,11 @@ import zipfile
 from pathlib import Path
 
 INIT = """
+import re
 import time
 from . import utils, version
+
+_downloads = {"count": 0}
 
 
 class YoutubeDL:
@@ -35,6 +38,16 @@ class YoutubeDL:
             raise utils.DownloadError("ERROR: [youtube] abc: Private video. Sign in")
         info = {"id": "abc", "title": "Fake / Title", "duration": 60}
         if download:
+            _downloads["count"] += 1
+            # "flaky=N": like YouTube on a bad day, the first N downloads get a 403.
+            flaky = re.search(r"flaky=(\\d+)", url)
+            if flaky and _downloads["count"] <= int(flaky.group(1)):
+                partial = self.opts["outtmpl"].replace("%(id)s", "abc").replace("%(ext)s", "webm.part")
+                with open(partial, "wb") as f:
+                    f.write(b"half a download")
+                raise utils.DownloadError(
+                    "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+                )
             path = self.opts["outtmpl"].replace("%(id)s", "abc").replace("%(ext)s", "mp3")
             with open(path, "wb") as f:
                 f.write(b"ID3fake")

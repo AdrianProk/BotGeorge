@@ -123,3 +123,22 @@ async def test_convert_refused_while_draining():
     with pytest.raises(UserFacingError):
         async with service.convert(CANON, max_bytes=1000):
             pass
+
+
+@pytest.mark.parametrize(
+    ("message", "retry"),
+    [
+        ("ERROR: unable to download video data: HTTP Error 403: Forbidden", True),
+        ("ERROR: [youtube] x: Read timed out.", True),
+        ("ERROR: [youtube] x: nsig extraction failed", True),
+        ("ERROR: Connection reset by peer", True),
+        ("ERROR: [youtube] x: Private video. Sign in", False),
+        ("ERROR: Sign in to confirm your age", False),
+        ("ERROR: Sign in to confirm you're not a bot", False),
+        ("ERROR: [youtube] x: Video unavailable", False),
+    ],
+)
+def test_which_errors_are_retried(message, retry):
+    from george.services.youtube import is_retryable_download_error
+
+    assert is_retryable_download_error(message) is retry

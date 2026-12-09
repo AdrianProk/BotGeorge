@@ -160,7 +160,9 @@ async def test_outdated_ytdlp_is_updated_and_job_retried(tmp_path):
     async with TestServer(fake_pypi(NEW)) as server:
         updater = YtDlpUpdater(base, index_url=str(server.make_url("/pypi")))
         assert updater.active_version == BROKEN
-        service = YouTubeService(max_duration_s=900, max_concurrent=1, updater=updater)
+        service = YouTubeService(
+            max_duration_s=900, max_concurrent=1, updater=updater, retry_backoff_s=(0.01, 0.01)
+        )
 
         updates = []
 
@@ -183,7 +185,9 @@ async def test_outdated_without_newer_release_reports_error(tmp_path):
     write_state(base, BROKEN)
     async with TestServer(fake_pypi(BROKEN)) as server:
         updater = YtDlpUpdater(base, index_url=str(server.make_url("/pypi")))
-        service = YouTubeService(max_duration_s=900, max_concurrent=1, updater=updater)
+        service = YouTubeService(
+            max_duration_s=900, max_concurrent=1, updater=updater, retry_backoff_s=(0.01, 0.01)
+        )
         with pytest.raises(UserFacingError) as info:
             async with service.convert(CANONICAL_TEST_URL, max_bytes=10_000_000):
                 pass
@@ -215,3 +219,52 @@ async def test_hanging_job_is_killed(tmp_path):
         async with service.convert(CANONICAL_TEST_URL + "&slow", max_bytes=10_000_000):
             pass
     assert time.monotonic() - start < 15
+
+
+# -- temporary YouTube errors are retried ----------------------------------------------
+
+
+def flaky_service(base, **kwargs):
+    write_state(base, NEW)
+    return YouTubeService(
+        max_duration_s=900,
+        max_concurrent=1,
+        updater=YtDlpUpdater(base, enabled=False),
+        retry_backoff_s=(0.01, 0.01),
+        **kwargs,
+    )
+
+
+async def test_temporary_403_is_retried_until_it_works(tmp_path, caplog):
+    service = flaky_service(tmp_path / "yt-dlp")
+    with caplog.at_level("INFO", logger="george.services.youtube"):
+        async with service.convert(CANONICAL_TEST_URL + "&flaky=2", max_bytes=10_000_000) as r:
+            assert r.attempts == 3
+            assert r.path.read_bytes() == b"ID3fake"
+            # Partial files from the failed attempts were removed.
+            assert sorted(p.name for p in r.path.parent.iterdir()) == ["abc.mp3", "result.json"]
+    assert "worked on attempt 3" in caplog.text
+    assert "HTTP Error 403" in caplog.text
+
+
+async def test_403_that_never_goes_away_gives_up_after_three_attempts(tmp_path, caplog):
+    service = flaky_service(tmp_path / "yt-dlp")
+    with (
+        caplog.at_level("INFO", logger="george.services.youtube"),
+        pytest.raises(UserFacingError) as info,
+    ):
+        async with service.convert(CANONICAL_TEST_URL + "&flaky=99", max_bytes=10_000_000):
+            pass
+    assert info.value.notify_owner  # still reported as "maybe outdated"
+    assert "failed after 3 attempt(s)" in caplog.text
+
+
+async def test_permanent_errors_are_not_retried(tmp_path, caplog):
+    service = flaky_service(tmp_path / "yt-dlp")
+    with (
+        caplog.at_level("INFO", logger="george.services.youtube"),
+        pytest.raises(UserFacingError, match="private"),
+    ):
+        async with service.convert(CANONICAL_TEST_URL + "&private", max_bytes=10_000_000):
+            pass
+    assert "failed after 1 attempt(s)" in caplog.text
