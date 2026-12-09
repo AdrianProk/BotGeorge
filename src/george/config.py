@@ -39,6 +39,7 @@ class Settings:
     command_prefix: str = "$"
     log_level: str = "INFO"
     log_to_file: bool = True
+    logs_command: bool = True
     owner_ids: frozenset[int] = field(default_factory=frozenset)
     guild_ids: tuple[int, ...] = ()
     sync_commands: bool = True
@@ -189,6 +190,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         command_prefix=env.get("COMMAND_PREFIX") or "$",
         log_level=(env.get("LOG_LEVEL") or "INFO").upper(),
         log_to_file=_bool(env.get("LOG_TO_FILE"), True),
+        logs_command=_bool(env.get("LOGS_COMMAND"), True),
         owner_ids=frozenset(_int_list(env.get("OWNER_IDS"), "OWNER_IDS")),
         guild_ids=_int_list(env.get("GUILD_IDS"), "GUILD_IDS"),
         sync_commands=_bool(env.get("SYNC_COMMANDS"), True),

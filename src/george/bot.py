@@ -29,6 +29,7 @@ EXTENSIONS = (
     "george.cogs.qr",
     "george.cogs.ascii",
     "george.cogs.mp3",
+    "george.cogs.logs",
 )
 
 # Discord's default upload limit, used in DMs where there's no guild limit.
@@ -99,6 +100,9 @@ class GeorgeBot(commands.Bot):
         for ext in EXTENSIONS:
             if ext == "george.cogs.mp3" and not self.ffmpeg_available():
                 log.error("ffmpeg not found: the mp3 command is disabled. Install ffmpeg.")
+                continue
+            if ext == "george.cogs.logs" and not self.settings.logs_command:
+                log.info("The logs command is turned off (LOGS_COMMAND=false)")
                 continue
             await self.load_extension(ext)
 

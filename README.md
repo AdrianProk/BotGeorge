@@ -32,6 +32,7 @@ Prefix commands ignore upper/lower case, so the old spellings (`$Meme`, `$Mp3`,
 | `$content remove <id>` | Remove an entry (see [Moderation](#moderation)) |
 | `$version` | Bot, yt-dlp and ffmpeg versions |
 | `$ytdlp` | Owners only: check for a yt-dlp update now |
+| `$logs [lines] [level] [search]` | Owners only: recent log lines, sent privately with secrets removed (see [Logs](#logs)) |
 
 What people teach George is **shared between all servers** he's in.
 
@@ -194,6 +195,33 @@ Before you `git pull`:
    (`data/token.json` still works for now, with a warning).
 
 ---
+
+## Logs
+
+`/logs` (or `$logs`) shows George's recent log lines, for example to see why an MP3 failed:
+
+```
+/logs                       last 50 lines
+/logs lines:200 level:warning
+$logs 100 info mp3          last 100 lines that contain "mp3"
+```
+
+It's built to be safe to have:
+- **Only bot owners** (`OWNER_IDS`, or the owner of the Discord application) can use it.
+  George checks this himself, so server roles or permissions can't get around it. `/logs` is
+  also hidden from normal members in the slash command menu, and it isn't listed in `$help`.
+- **Only you see the answer.** `/logs` replies with a message only you can see, and `$logs`
+  sends a DM (in the channel George only says "I sent you the logs as a DM").
+- **It can't read files or run anything.** It only shows the last 2000 lines George keeps in
+  memory, so it works the same in Docker, and there's no way to point it at `.env` or any other file.
+- **Secrets are removed:** the bot token and Reddit secret from `.env`, anything that looks like a
+  Discord token, `Bearer` keys, `token=` / `password=` / `client_secret` values, Discord
+  webhook/interaction links, passwords in URLs, and your home folder path (which contains your
+  user name on Windows).
+- **Every use is logged** and reported in the owner log channel.
+- `LOGS_COMMAND=false` in `.env` removes the command completely.
+
+Redaction only catches known patterns, so treat the output as private anyway.
 
 ## Moderation
 

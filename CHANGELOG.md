@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 – owner-only logs command
+
+### Added
+- `/logs` / `$logs [lines] [level] [search]`: George's recent log lines for bot owners.
+  Owner check inside the bot; private answer (ephemeral / DM); reads only an in-memory
+  buffer of the last 2000 lines (no files, no shell); tokens, keys, Discord
+  webhook/interaction URLs, configured secrets and the home folder are redacted; every
+  use is logged and reported; `LOGS_COMMAND=false` turns it off.
+
 ## 1.3.1 – fewer failed MP3 downloads
 
 ### Fixed

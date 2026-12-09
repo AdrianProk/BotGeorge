@@ -8,6 +8,7 @@ import logging.handlers
 import discord
 
 from george.config import Settings
+from george.logbuffer import LOG_BUFFER
 
 
 def setup_logging(settings: Settings) -> None:
@@ -26,6 +27,11 @@ def setup_logging(settings: Settings) -> None:
         )
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s"))
         logging.getLogger().addHandler(handler)
+
+    # Recent lines in memory for the owner-only `logs` command.
+    LOG_BUFFER.setLevel(level)
+    if LOG_BUFFER not in logging.getLogger().handlers:
+        logging.getLogger().addHandler(LOG_BUFFER)
 
     # discord.http is very chatty at DEBUG.
     logging.getLogger("discord.http").setLevel(max(level, logging.INFO))
