@@ -175,9 +175,12 @@ Useful extras:
 
 ## Updating George himself
 
-- **Docker:** `deploy/update.sh` (Linux/macOS) or `deploy/update.ps1` (Windows)
-  pulls the newest image and restarts George. You can schedule it, e.g. weekly (instructions inside).
-- **Without Docker:** `git pull`, `uv sync --no-dev`, then restart.
+- **Linux/macOS:** `deploy/update.sh` pulls the newest code from GitHub and restarts
+  George. It finds out by itself how he runs: with Docker it rebuilds the image
+  (`deploy/update.sh --pull` uses the published image from ghcr.io instead), with
+  `george.service` it runs `uv sync --no-dev` and restarts the service. You can
+  schedule it, e.g. daily with cron (instructions inside).
+- **Windows (Docker):** `deploy/update.ps1` pulls the newest image and restarts George.
 
 Dependabot also opens a pull request for every new yt-dlp release, so the version
 bundled in the image keeps up too.
