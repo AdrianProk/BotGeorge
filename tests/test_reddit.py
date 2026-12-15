@@ -99,10 +99,13 @@ async def test_download_respects_size_cap(session):
 async def test_listing_failure_returns_empty(session, monkeypatch):
     service = RedditService(session, user_agent="test")
 
-    async def boom(*args, **kwargs):
-        raise aiohttp.ClientConnectionError("down")
+    class DownSession:
+        def get(self, *args, **kwargs):
+            raise aiohttp.ClientConnectionError("down")
 
-    monkeypatch.setattr(service, "_auth_headers", boom)
+    # Without Reddit credentials the listing comes from meme-api.com, so break the
+    # connection itself instead of the OAuth step (and never touch the real network).
+    monkeypatch.setattr(service, "_session", DownSession())
     assert await service._listing("meme") == []
 
 
