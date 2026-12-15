@@ -5,7 +5,6 @@
 #   - systemd (george.service):   uv sync --no-dev, then systemctl restart george
 #
 # Run it from anywhere:   /path/to/BotGeorge/deploy/update.sh
-# Docker with the image from ghcr.io instead of building here:   deploy/update.sh --pull
 # Schedule it, e.g. daily with cron (crontab -e):
 #   23 5 * * * /path/to/BotGeorge/deploy/update.sh >> /path/to/BotGeorge/data/update.log 2>&1
 set -eu
@@ -39,14 +38,8 @@ if command -v docker >/dev/null 2>&1; then
 fi
 
 if [ -n "$docker_cmd" ] && [ -n "$($docker_cmd compose ps -aq george 2>/dev/null)" ]; then
-    if [ "${1:-}" = "--pull" ]; then
-        say "Pulling the image from ghcr.io and restarting"
-        $docker_cmd compose pull
-        $docker_cmd compose up -d
-    else
-        say "Rebuilding the image and restarting (takes a few minutes)"
-        $docker_cmd compose up -d --build
-    fi
+    say "Rebuilding the image and restarting (takes a few minutes)"
+    $docker_cmd compose up -d --build
     $docker_cmd image prune -f
     say "Done. Logs: docker compose logs -f"
 elif systemctl cat george.service >/dev/null 2>&1; then

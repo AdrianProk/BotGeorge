@@ -93,10 +93,8 @@ docker compose logs -f         # watch the logs, Ctrl+C to stop watching
 docker compose down            # stop the bot
 ```
 
-When GitHub Actions has published the image (`ghcr.io/adrianprok/botgeorge`),
-`docker compose up -d` pulls it instead of building. If the repository is
-private, run `docker login ghcr.io` first, or keep using `--build`. The image
-works on x86 PCs/servers and on ARM (Raspberry Pi 4/5).
+The image is built on your machine; GitHub Actions only runs the tests and
+doesn't publish an image. It builds on x86 PCs/servers and on ARM (Raspberry Pi 4/5).
 
 ## 3b. Run without Docker
 
@@ -176,14 +174,13 @@ Useful extras:
 ## Updating George himself
 
 - **Linux/macOS:** `deploy/update.sh` pulls the newest code from GitHub and restarts
-  George. It finds out by itself how he runs: with Docker it rebuilds the image
-  (`deploy/update.sh --pull` uses the published image from ghcr.io instead), with
+  George. It finds out by itself how he runs: with Docker it rebuilds the image, with
   `george.service` it runs `uv sync --no-dev` and restarts the service. You can
   schedule it, e.g. daily with cron (instructions inside).
-- **Windows (Docker):** `deploy/update.ps1` pulls the newest image and restarts George.
+- **Windows (Docker):** `deploy\update.ps1` does the same with Docker.
 
 Dependabot also opens a pull request for every new yt-dlp release, so the version
-bundled in the image keeps up too.
+bundled with George (uv.lock) keeps up too.
 
 ## Upgrading from the old version (George.py + Data.json)
 
