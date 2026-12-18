@@ -66,14 +66,50 @@ def fake_dropbox(**behaviour) -> web.Application:
             return web.json_response({"error": "invalid_grant"}, status=400)
         return web.json_response({"access_token": "tok", "expires_in": 14400})
 
+    def upload_error() -> web.Response | None:
+        if state.get("full"):
+            return web.json_response({"error_summary": "path/insufficient_space/.."}, status=409)
+        if state.get("upload_fails"):
+            return web.Response(status=500, text="boom")
+        if state.get("hiccups", 0) > 0:
+            state["hiccups"] -= 1
+            return web.Response(status=503, text="try later")
+        return None
+
     async def upload(request: web.Request) -> web.Response:
         if not bearer_ok(request):
             return web.Response(status=401)
-        if state.get("upload_fails"):
-            return web.Response(status=500, text="boom")
+        if (error := upload_error()) is not None:
+            return error
         arg = json.loads(request.headers["Dropbox-API-Arg"])
         state["uploads"][arg["path"]] = await request.read()
         return web.json_response({"path_lower": arg["path"].lower()})
+
+    async def session_start(request: web.Request) -> web.Response:
+        state["sessions"] = state.get("sessions", 0) + 1
+        sid = f"s{state['sessions']}"
+        state.setdefault("chunks", {})[sid] = [await request.read()]
+        return web.json_response({"session_id": sid})
+
+    async def session_append(request: web.Request) -> web.Response:
+        if (error := upload_error()) is not None:
+            return error
+        cursor = json.loads(request.headers["Dropbox-API-Arg"])["cursor"]
+        chunks = state["chunks"][cursor["session_id"]]
+        if cursor["offset"] != sum(len(c) for c in chunks):
+            return web.json_response({"error_summary": "incorrect_offset/"}, status=409)
+        chunks.append(await request.read())
+        return web.json_response(None)
+
+    async def session_finish(request: web.Request) -> web.Response:
+        arg = json.loads(request.headers["Dropbox-API-Arg"])
+        chunks = state["chunks"][arg["cursor"]["session_id"]]
+        chunks.append(await request.read())
+        data = b"".join(chunks)
+        assert len(data) == arg["cursor"]["offset"]
+        path = arg["commit"]["path"]
+        state["uploads"][path] = data
+        return web.json_response({"path_lower": path.lower()})
 
     async def create_link(request: web.Request) -> web.Response:
         body = await request.json()
@@ -106,6 +142,9 @@ def fake_dropbox(**behaviour) -> web.Application:
     app[STATE] = state
     app.router.add_post("/oauth2/token", token)
     app.router.add_post("/2/files/upload", upload)
+    app.router.add_post("/2/files/upload_session/start", session_start)
+    app.router.add_post("/2/files/upload_session/append_v2", session_append)
+    app.router.add_post("/2/files/upload_session/finish", session_finish)
     app.router.add_post("/2/sharing/create_shared_link_with_settings", create_link)
     app.router.add_post("/2/sharing/list_shared_links", list_links)
     app.router.add_post("/2/files/list_folder", list_folder)
@@ -129,6 +168,7 @@ def service(session, server, **kwargs) -> DropboxService:
         refresh_token=kwargs.pop("refresh_token", "refresh"),
         api_url=base,
         content_url=base,
+        retry_pause_s=0,
         **kwargs,
     )
 
@@ -156,6 +196,27 @@ async def test_share_uploads_and_returns_link(session, tmp_path):
     assert [data for data in state["uploads"].values()] == [song.read_bytes()] * 2
     assert all(path.startswith(FOLDER + "/") for path in state["uploads"])
     assert state["token_calls"] == 1  # the access token is reused
+
+
+async def test_big_file_is_uploaded_in_pieces(session, tmp_path, monkeypatch):
+    monkeypatch.setattr("george.services.dropbox.CHUNK_BYTES", 1000)
+    song = tmp_path / "x.mp3"
+    song.write_bytes(bytes(range(256)) * 10)  # 2560 bytes → 3 pieces
+    async with TestServer(fake_dropbox(hiccups=1)) as server:
+        url = await service(session, server).share(song, "Long Mix.mp3")
+        state = server.app[STATE]
+    assert url.endswith("long mix.mp3?dl=0")
+    assert list(state["uploads"].values()) == [song.read_bytes()]
+    assert [len(c) for c in state["chunks"]["s1"]] == [0, 1000, 1000, 560, 0]
+
+
+async def test_full_dropbox_gets_its_own_message(session, tmp_path):
+    song = tmp_path / "x.mp3"
+    song.write_bytes(b"ID3")
+    async with TestServer(fake_dropbox(full=True)) as server:
+        with pytest.raises(UserFacingError, match="full") as info:
+            await service(session, server).share(song, "Song.mp3")
+    assert info.value.notify_owner
 
 
 async def test_existing_link_is_reused(session, tmp_path):
@@ -316,3 +377,33 @@ def test_setup_exchanges_code_for_refresh_token(monkeypatch):
         server.server_close()
     assert seen["form"]["code"] == ["the-code"]
     assert aiohttp.BasicAuth.decode(seen["auth"]) == aiohttp.BasicAuth("key", "secret")
+
+
+async def test_expired_interaction_answers_in_the_channel(tmp_path):
+    from george.cogs.mp3 import with_channel_fallback
+
+    class Expired:
+        status = 401
+        reason = "Unauthorized"
+
+    async def followup(content=None, **kwargs):
+        raise discord.HTTPException(Expired(), "Invalid Webhook Token")
+
+    class Channel:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, content, **kwargs):
+            self.sent.append((content, kwargs))
+
+    class User:
+        mention = "<@42>"
+
+    channel = Channel()
+    send = with_channel_fallback(followup, channel, User())
+    song = tmp_path / "a.mp3"
+    song.write_bytes(b"ID3")
+    await send("Here is your Mp3 :)", file=discord.File(song), ephemeral=False)
+    content, kwargs = channel.sent[0]
+    assert content == "<@42> Here is your Mp3 :)"
+    assert "file" in kwargs and "ephemeral" not in kwargs

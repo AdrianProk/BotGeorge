@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +15,8 @@ from george.cogs.sources import find_youtube_url, replied_message, youtube_url_i
 from george.errors import UserFacingError, truncate
 from george.services.youtube import Mp3Result, format_duration
 
+log = logging.getLogger(__name__)
+
 Send = Callable[..., Awaitable[Any]]
 
 if TYPE_CHECKING:
@@ -22,6 +25,29 @@ if TYPE_CHECKING:
 
 
 MISSING_LINK = "Put a YouTube link behind the command, or reply to a message that has one."
+
+
+def with_channel_fallback(send: Send, channel: Any, user: Any) -> Send:
+    """Slash commands and right-click menus can only answer for 15 minutes; a long mix
+    can take longer. Then answer in the channel instead and mention the person."""
+
+    async def wrapped(content: str | None = None, **kwargs: Any) -> Any:
+        try:
+            return await send(content, **kwargs)
+        except discord.HTTPException as exc:
+            if exc.status not in (401, 404) or channel is None:
+                raise
+            log.info("Interaction expired, answering in the channel instead")
+            if isinstance(kwargs.get("file"), discord.File):
+                kwargs["file"].reset()
+            kwargs.pop("ephemeral", None)
+            return await channel.send(
+                truncate(f"{user.mention} {content or ''}"),
+                allowed_mentions=discord.AllowedMentions(users=[user]),
+                **kwargs,
+            )
+
+    return wrapped
 
 
 def _mb(size: int) -> str:
@@ -116,8 +142,13 @@ class Mp3(commands.Cog):
             url = youtube_url_in_message(replied) if replied else None
         if url is None:
             raise UserFacingError("That's not a YouTube video link." if link else MISSING_LINK)
+        send = (
+            with_channel_fallback(ctx.send, ctx.channel, ctx.author)
+            if ctx.interaction
+            else ctx.send
+        )
         async with ctx.typing():
-            await self.convert_and_send(ctx.send, ctx.author.id, url, upload_limit(ctx))
+            await self.convert_and_send(send, ctx.author.id, url, upload_limit(ctx))
 
     @app_commands.checks.cooldown(2, 60, key=lambda i: i.user.id)
     async def mp3_menu(self, interaction: discord.Interaction, message: discord.Message) -> None:
@@ -126,7 +157,7 @@ class Mp3(commands.Cog):
             raise UserFacingError("That message has no YouTube video link.")
         await interaction.response.defer(thinking=True)
         await self.convert_and_send(
-            interaction.followup.send,
+            with_channel_fallback(interaction.followup.send, interaction.channel, interaction.user),
             interaction.user.id,
             url,
             guild_upload_limit(interaction.guild),

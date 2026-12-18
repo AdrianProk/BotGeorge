@@ -34,9 +34,17 @@ class YoutubeDL:
             raise utils.DownloadError("ERROR: [youtube] abc: nsig extraction failed")
         if "slow" in url:
             time.sleep(30)
+        if "steady" in url and download:
+            # Takes ~3 s but the download keeps growing, like a long video.
+            part = self.opts["outtmpl"].replace("%(id)s", "abc").replace("%(ext)s", "webm.part")
+            for _ in range(12):
+                with open(part, "ab") as f:
+                    f.write(b"x" * 100)
+                time.sleep(0.25)
         if "private" in url:
             raise utils.DownloadError("ERROR: [youtube] abc: Private video. Sign in")
-        info = {"id": "abc", "title": "Fake / Title", "duration": 60}
+        duration = 5 * 60 * 60 if "long" in url else 60  # "long": a 5 hour mix
+        info = {"id": "abc", "title": "Fake / Title", "duration": duration}
         if download:
             _downloads["count"] += 1
             # "flaky=N": like YouTube on a bad day, the first N downloads get a 403.

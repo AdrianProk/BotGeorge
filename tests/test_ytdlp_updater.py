@@ -284,3 +284,32 @@ async def test_link_upload_lets_the_mp3_be_bigger_than_discord_allows(tmp_path):
     ) as result:
         assert result.bitrate_kbps == 192
         assert result.size_bytes == len(b"ID3fake")
+
+
+async def test_no_duration_limit_by_default_with_link_upload(tmp_path):
+    base = tmp_path / "yt-dlp"
+    write_state(base, NEW)
+    service = YouTubeService(
+        max_duration_s=0, max_concurrent=1, updater=YtDlpUpdater(base), tmp_root=tmp_path / "t"
+    )
+    async with service.convert(
+        CANONICAL_TEST_URL + "&long", max_bytes=10_000_000, link_max_bytes=2_000_000_000
+    ) as result:
+        assert result.duration_s == 5 * 60 * 60
+        assert result.bitrate_kbps == 192
+        assert result.path.is_relative_to(tmp_path / "t")  # temp files on disk, not /tmp
+    # Without a link upload, 5 hours can't fit into Discord's 10 MB.
+    with pytest.raises(UserFacingError, match="too long"):
+        async with service.convert(CANONICAL_TEST_URL + "&long", max_bytes=10_000_000):
+            pass
+
+
+async def test_job_that_keeps_making_progress_is_not_killed(tmp_path):
+    base = tmp_path / "yt-dlp"
+    write_state(base, NEW)
+    # The job takes ~3 s, far longer than the 1 s timeout, but its download keeps growing.
+    service = YouTubeService(
+        max_duration_s=0, max_concurrent=1, job_timeout_s=1, updater=YtDlpUpdater(base)
+    )
+    async with service.convert(CANONICAL_TEST_URL + "&steady", max_bytes=10_000_000) as result:
+        assert result.path.read_bytes() == b"ID3fake"

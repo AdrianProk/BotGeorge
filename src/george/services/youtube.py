@@ -15,6 +15,7 @@ version right away and the job is retried once.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -187,7 +189,18 @@ def explain_download_error(message: str) -> UserFacingError:
 
 def format_duration(seconds: int) -> str:
     minutes, secs = divmod(int(seconds), 60)
+    if minutes >= 60:
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}:{minutes:02d}:{secs:02d} h"
     return f"{minutes}:{secs:02d} min"
+
+
+def _folder_size(folder: Path) -> int:
+    total = 0
+    for child in folder.rglob("*"):
+        with contextlib.suppress(OSError):  # removed while we were looking
+            total += child.stat().st_size
+    return total
 
 
 def error_from_worker(payload: dict[str, Any]) -> UserFacingError:
@@ -207,10 +220,16 @@ class YouTubeService:
         job_timeout_s: float = 600,
         updater: YtDlpUpdater | None = None,
         retry_backoff_s: tuple[float, ...] = RETRY_BACKOFF_S,
+        tmp_root: Path | None = None,
     ) -> None:
+        """`max_duration_s` 0 means no limit. `job_timeout_s` is how long a job may
+        go without progress (no file growing) before it's killed, so long videos can
+        take as long as they need. `tmp_root` holds the temporary files (default: the
+        system's temp folder, which on some systems lives in RAM)."""
         self.max_duration_s = max_duration_s
         self._ffmpeg_location = ffmpeg_location
         self._job_timeout_s = job_timeout_s
+        self._tmp_root = tmp_root
         self.updater = updater
         self._retry_backoff_s = retry_backoff_s
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -243,7 +262,9 @@ class YouTubeService:
         """
         if not self.accepting:
             raise UserFacingError("I'm restarting right now. Try again in a minute.")
-        tmp = Path(tempfile.mkdtemp(prefix="george-mp3-"))
+        if self._tmp_root is not None:
+            self._tmp_root.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix="george-mp3-", dir=self._tmp_root))
         self._active += 1
         self._idle.clear()
         try:
@@ -308,17 +329,26 @@ class YouTubeService:
             stderr=asyncio.subprocess.PIPE,
             env=self._worker_env(),
         )
+        talk = asyncio.ensure_future(proc.communicate(json.dumps(job).encode()))
+        poll_s = min(5.0, self._job_timeout_s / 4)
+        last_size, last_progress = -1, time.monotonic()
         try:
-            _, err = await asyncio.wait_for(
-                proc.communicate(json.dumps(job).encode()), self._job_timeout_s
-            )
-        except TimeoutError:
-            proc.kill()
-            await proc.wait()
-            raise UserFacingError("That took way too long, so I gave up :(") from None
+            while True:
+                done, _ = await asyncio.wait({talk}, timeout=poll_s)
+                if done:
+                    _, err = talk.result()
+                    break
+                # Downloading and converting make files in `tmp` grow. A job that
+                # stops growing for `job_timeout_s` is stuck, however long it ran.
+                size = await asyncio.to_thread(_folder_size, tmp)
+                if size != last_size:
+                    last_size, last_progress = size, time.monotonic()
+                elif time.monotonic() - last_progress > self._job_timeout_s:
+                    log.warning("MP3 job for %s made no progress, killing it", url)
+                    await _kill(proc, talk)
+                    raise UserFacingError("That got stuck for too long, so I gave up :(")
         except asyncio.CancelledError:
-            proc.kill()
-            await proc.wait()
+            await _kill(proc, talk)
             raise
 
         stderr = err.decode(errors="replace").strip()
@@ -361,6 +391,15 @@ class YouTubeService:
             attempts=len(failed_attempts) + 1,
             size_bytes=int(payload.get("size_bytes", 0)),
         )
+
+
+async def _kill(proc: asyncio.subprocess.Process, talk: asyncio.Future[Any]) -> None:
+    if proc.returncode is None:
+        proc.kill()
+    await proc.wait()
+    talk.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await talk
 
 
 def _empty_dir(folder: Path) -> None:

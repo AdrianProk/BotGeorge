@@ -19,6 +19,8 @@ def test_defaults(tmp_path):
     assert s.db_path == tmp_path.resolve() / "george.db"
     assert s.guild_ids == ()
     assert s.owner_ids == frozenset()
+    assert s.mp3_max_duration_s == 0  # no limit
+    assert s.tmp_dir == s.data_dir / "tmp"
 
 
 def test_lists_and_numbers(tmp_path):

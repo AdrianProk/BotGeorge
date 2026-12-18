@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 – no length limit for MP3s
+
+### Changed
+- `$mp3` has no length limit any more (`MP3_MAX_DURATION_S` now defaults to `0` = none).
+  With Dropbox, long mixes are uploaded in 32 MB pieces, so files over 150 MB work too.
+- `MP3_JOB_TIMEOUT_S` now means "no progress for this long": long videos can take as
+  long as they need, stuck ones are still stopped.
+- Temporary MP3 files are kept in `data/tmp/` instead of `/tmp` (RAM on Debian 13).
+- Old Dropbox uploads are cleaned up before a new upload, and a full Dropbox gets its
+  own message. Upload pieces are retried on network hiccups.
+
+### Fixed
+- Slash commands and right-click menus that take longer than Discord's 15 minutes now
+  answer in the channel instead of failing.
+
 ## 1.5.0 – big MP3s via Dropbox
 
 ### Added

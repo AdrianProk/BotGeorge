@@ -26,11 +26,18 @@ log = logging.getLogger(__name__)
 API_URL = "https://api.dropboxapi.com"
 CONTENT_URL = "https://content.dropboxapi.com"
 FOLDER = "/George MP3"
-# A single /files/upload call takes at most 150 MB.
-MAX_UPLOAD_BYTES = 150 * 1024 * 1024
+# Files are uploaded in pieces of this size (Dropbox wants multiples of 4 MB).
+CHUNK_BYTES = 32 * 1024 * 1024
+# Biggest MP3 George uploads: a free Dropbox has 2 GB. At 192 kbps that's ~19 hours.
+MAX_UPLOAD_BYTES = 1800 * 1024 * 1024
+RETRY_PAUSE_S = 3.0
 
 UPLOAD_FAILED = (
     "The MP3 is too big for Discord and the upload to Dropbox failed :( The owner has been told."
+)
+DROPBOX_FULL = (
+    "The MP3 is too big for Discord and my Dropbox is full :( "
+    "The owner has been told. Try again when older uploads have expired."
 )
 
 
@@ -60,6 +67,7 @@ class DropboxService:
         api_url: str = API_URL,
         content_url: str = CONTENT_URL,
         upload_timeout_s: float = 600,
+        retry_pause_s: float = RETRY_PAUSE_S,
     ) -> None:
         self._session = session
         self._app_key = app_key
@@ -70,6 +78,7 @@ class DropboxService:
         self._content_url = content_url.rstrip("/")
         self._timeout = aiohttp.ClientTimeout(total=30)
         self._upload_timeout = aiohttp.ClientTimeout(total=upload_timeout_s)
+        self._retry_pause_s = retry_pause_s
         self._token: str | None = None
         self._token_expires = 0.0
 
@@ -77,16 +86,19 @@ class DropboxService:
         """Upload `path` as `filename` and return a link anyone can open."""
         size = await asyncio.to_thread(lambda: path.stat().st_size)
         try:
+            await self.cleanup()  # make room first
+        except (aiohttp.ClientError, TimeoutError, KeyError, ValueError, DropboxError) as exc:
+            log.warning("Dropbox cleanup failed: %r", exc)
+        try:
             remote = await self._upload(path, size, remote_name(filename, datetime.now(UTC)))
             url = await self._link(remote)
         except (aiohttp.ClientError, TimeoutError, KeyError, ValueError, DropboxError) as exc:
             log.error("Dropbox upload of %s failed: %r", filename, exc)
-            raise UserFacingError(UPLOAD_FAILED, notify_owner=True) from exc
+            full = "insufficient_space" in str(exc)
+            raise UserFacingError(
+                DROPBOX_FULL if full else UPLOAD_FAILED, notify_owner=True
+            ) from exc
         log.info("Uploaded %s to Dropbox (%d bytes)", remote, size)
-        try:
-            await self.cleanup()
-        except (aiohttp.ClientError, TimeoutError, KeyError, ValueError, DropboxError) as exc:
-            log.warning("Dropbox cleanup failed: %r", exc)
         return url
 
     async def cleanup(self, now: datetime | None = None) -> int:
@@ -144,25 +156,53 @@ class DropboxService:
                 raise DropboxError(f"{endpoint}: HTTP {resp.status} {text[:500]}")
             return json.loads(text) if text else {}
 
+    async def _content(self, endpoint: str, arg: dict[str, Any], data: bytes) -> dict[str, Any]:
+        """POST file data to the content API, with a few retries for network hiccups."""
+        for attempt in range(3):
+            try:
+                async with self._session.post(
+                    f"{self._content_url}{endpoint}",
+                    data=data,
+                    headers={
+                        "Authorization": f"Bearer {await self._access_token()}",
+                        "Dropbox-API-Arg": dropbox_arg(arg),
+                        "Content-Type": "application/octet-stream",
+                    },
+                    timeout=self._upload_timeout,
+                ) as resp:
+                    text = await resp.text()
+                    if resp.status == 200:
+                        return json.loads(text) if text else {}
+                    error = DropboxError(f"{endpoint}: HTTP {resp.status} {text[:500]}")
+                    if resp.status != 429 and resp.status < 500:
+                        raise error
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                error = DropboxError(f"{endpoint}: {exc!r}")
+            if attempt < 2:
+                log.info("Dropbox %s failed (%s), trying again", endpoint, error)
+                await asyncio.sleep(self._retry_pause_s)
+        raise error
+
     async def _upload(self, path: Path, size: int, remote: str) -> str:
         if size > MAX_UPLOAD_BYTES:
-            raise DropboxError(f"file has {size} bytes, more than one upload allows")
-        arg = {"path": remote, "mode": "add", "autorename": True, "mute": True}
+            raise DropboxError(f"file has {size} bytes, more than George uploads")
+        commit = {"path": remote, "mode": "add", "autorename": True, "mute": True}
         with path.open("rb") as fh:
-            async with self._session.post(
-                f"{self._content_url}/2/files/upload",
-                data=fh,
-                headers={
-                    "Authorization": f"Bearer {await self._access_token()}",
-                    "Dropbox-API-Arg": dropbox_arg(arg),
-                    "Content-Type": "application/octet-stream",
-                },
-                timeout=self._upload_timeout,
-            ) as resp:
-                text = await resp.text()
-                if resp.status != 200:
-                    raise DropboxError(f"upload: HTTP {resp.status} {text[:500]}")
-        return json.loads(text)["path_lower"]
+            if size <= CHUNK_BYTES:
+                data = await asyncio.to_thread(fh.read)
+                return (await self._content("/2/files/upload", commit, data))["path_lower"]
+            # Bigger files go up piece by piece in an upload session.
+            started = await self._content("/2/files/upload_session/start", {"close": False}, b"")
+            cursor = {"session_id": started["session_id"], "offset": 0}
+            while chunk := await asyncio.to_thread(fh.read, CHUNK_BYTES):
+                await self._content(
+                    "/2/files/upload_session/append_v2", {"cursor": cursor, "close": False}, chunk
+                )
+                cursor["offset"] += len(chunk)
+            finished = await self._content(
+                "/2/files/upload_session/finish", {"cursor": cursor, "commit": commit}, b""
+            )
+        return finished["path_lower"]
 
     async def _link(self, remote: str) -> str:
         try:

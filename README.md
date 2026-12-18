@@ -25,7 +25,7 @@ Prefix commands ignore upper/lower case, so the old spellings (`$Meme`, `$Mp3`,
 | `$qr <text>` | QR code from text or a link (alias: `$createqr`). Or reply to a message with `$qr`. |
 | `$ascii [@person] [width] [invert]` + image | Turns a picture, or someone's avatar, into ASCII art (.txt). Attach the image, reply to a message with one, or mention a person. Width 20–300 characters (default 100). Animated GIFs become animated ASCII art. |
 | `$asciiimage [smooth\|blocks\|text] [invert]` + .txt | Turns an ASCII art .txt (or a code block you reply to) back into a black-and-white picture, or a GIF for animations (alias: `$fromascii`). |
-| `$mp3 <YouTube link>` | MP3 of a single YouTube video (max 15 min by default). Or reply to a message with a link. Too big for Discord? Then a Dropbox link (see [Big MP3s](#big-mp3s-dropbox)). |
+| `$mp3 <YouTube link>` | MP3 of a single YouTube video, no length limit. Or reply to a message with a link. Too big for Discord? Then a Dropbox link (see [Big MP3s](#big-mp3s-dropbox)). |
 | `$prompt` / `$compliment` / `$random` / `$fuckyou` | A random art prompt / compliment / random line / swear |
 | `$addprompt <text>` / `$addcompliment` / `$addrandom` / `$addswear` | Teach George something new |
 | `$content list <category> [page]` | Show what George has learned, with `#id`s |
@@ -153,11 +153,13 @@ To restore a backup, stop the bot and copy a file from `data/backups/` over `dat
 
 Discord only takes files up to 10 MB (more on boosted servers). At 192 kbps that's
 about 6½ minutes of music. Without Dropbox, George lowers the quality for longer
-songs (down to 64 kbps). With Dropbox set up:
+songs (down to 64 kbps), and anything over ~19 minutes can't be sent. With Dropbox set up:
 
 - As long as a song fits into Discord at 128 kbps or better, it's sent as a file.
 - Anything longer is converted at 192 kbps, uploaded to George's own Dropbox folder
-  (`Apps/<your app>/George MP3`) and sent as a download link.
+  (`Apps/<your app>/George MP3`) and sent as a download link. There's no length
+  limit: an hour is about 86 MB, files are uploaded in 32 MB pieces, and only a single
+  MP3 bigger than 1.8 GB (~19 hours) gets a lower bitrate so it fits a free Dropbox.
 - Uploads are deleted after `DROPBOX_KEEP_DAYS` (default 7), then the link stops
   working. George never touches anything outside that folder.
 
@@ -176,8 +178,13 @@ Setup (once, about 5 minutes):
    ```
 5. Restart George. The log says `Dropbox is set up` when it worked.
 
-Longer mixes: raise `MP3_MAX_DURATION_S` (e.g. `3600` for an hour; that's about 86 MB
-at 192 kbps).
+Good to know:
+- Long videos simply take longer: a job is only stopped when it makes no progress for
+  `MP3_JOB_TIMEOUT_S` (default 10 minutes), not after a fixed time.
+- Temporary files go to `data/tmp/` on disk (not `/tmp`, which is RAM on Debian 13).
+- Slash commands and right-click menus can only answer for 15 minutes. If a long mix
+  takes longer, George answers in the channel and mentions the person instead.
+- Want a limit after all? Set `MP3_MAX_DURATION_S` (seconds, `0` = no limit).
 
 ## Keeping yt-dlp up to date (automatic)
 

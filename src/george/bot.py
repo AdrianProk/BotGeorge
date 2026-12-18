@@ -78,6 +78,8 @@ class GeorgeBot(commands.Bot):
             ffmpeg_location=settings.ffmpeg_location,
             job_timeout_s=settings.mp3_job_timeout_s,
             updater=self.ytdlp,
+            # On disk, not in /tmp: that's RAM on some systems and long MP3s get big.
+            tmp_root=settings.tmp_dir,
         )
         self.http_session: aiohttp.ClientSession | None = None
         self.reddit: RedditService | None = None
@@ -88,6 +90,8 @@ class GeorgeBot(commands.Bot):
 
     async def setup_hook(self) -> None:
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        # Leftovers of MP3 jobs that were running when George was stopped.
+        shutil.rmtree(self.settings.tmp_dir, ignore_errors=True)
         await self.db.connect()
         await import_initial_content(self.content, self.settings.data_dir)
 

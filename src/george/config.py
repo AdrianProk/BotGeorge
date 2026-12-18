@@ -51,7 +51,7 @@ class Settings:
     reddit_user_agent: str = DEFAULT_USER_AGENT
     meme_max_bytes: int = 25 * 1024 * 1024
 
-    mp3_max_duration_s: int = 15 * 60
+    mp3_max_duration_s: int = 0  # 0 = no limit
     mp3_max_concurrent: int = 2
     mp3_job_timeout_s: int = 600
     ffmpeg_location: str | None = None
@@ -82,6 +82,10 @@ class Settings:
     @property
     def log_dir(self) -> Path:
         return self.data_dir / "logs"
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.data_dir / "tmp"
 
     @property
     def ytdlp_dir(self) -> Path:
@@ -209,7 +213,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         reddit_client_secret=env.get("REDDIT_CLIENT_SECRET") or None,
         reddit_user_agent=env.get("REDDIT_USER_AGENT") or DEFAULT_USER_AGENT,
         meme_max_bytes=_int(env.get("MEME_MAX_BYTES"), 25 * 1024 * 1024, "MEME_MAX_BYTES"),
-        mp3_max_duration_s=_int(env.get("MP3_MAX_DURATION_S"), 15 * 60, "MP3_MAX_DURATION_S"),
+        mp3_max_duration_s=_int(env.get("MP3_MAX_DURATION_S"), 0, "MP3_MAX_DURATION_S", minimum=0),
         mp3_max_concurrent=_int(env.get("MP3_MAX_CONCURRENT"), 2, "MP3_MAX_CONCURRENT"),
         mp3_job_timeout_s=_int(env.get("MP3_JOB_TIMEOUT_S"), 600, "MP3_JOB_TIMEOUT_S", minimum=30),
         ffmpeg_location=_find_ffmpeg(env),

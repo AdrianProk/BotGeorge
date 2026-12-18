@@ -11,6 +11,7 @@ from george.services.youtube import (
     YouTubeService,
     choose_bitrate,
     explain_download_error,
+    format_duration,
     normalize_youtube_url,
     safe_filename,
 )
@@ -63,6 +64,12 @@ def test_choose_bitrate():
     assert choose_bitrate(15 * 60, ten_mb) == 64
     assert choose_bitrate(60 * 60, ten_mb) is None  # 1 h doesn't fit
     assert choose_bitrate(0, ten_mb) is None
+
+
+def test_format_duration():
+    assert format_duration(59) == "0:59 min"
+    assert format_duration(15 * 60) == "15:00 min"
+    assert format_duration(3 * 3600 + 5 * 60 + 7) == "3:05:07 h"
 
 
 def test_safe_filename():

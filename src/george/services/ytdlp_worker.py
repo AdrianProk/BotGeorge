@@ -130,7 +130,7 @@ def convert(
     duration = int(info.get("duration") or 0)
     if duration <= 0:
         raise UserFacingError("I couldn't work out how long that video is, so I won't risk it.")
-    if duration > max_duration_s:
+    if max_duration_s and duration > max_duration_s:
         raise UserFacingError(
             f"That video is too long ({format_duration(duration)}). "
             f"The limit is {format_duration(max_duration_s)}."
