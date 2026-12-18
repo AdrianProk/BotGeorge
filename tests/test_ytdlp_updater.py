@@ -268,3 +268,19 @@ async def test_permanent_errors_are_not_retried(tmp_path, caplog):
         async with service.convert(CANONICAL_TEST_URL + "&private", max_bytes=10_000_000):
             pass
     assert "failed after 1 attempt(s)" in caplog.text
+
+
+async def test_link_upload_lets_the_mp3_be_bigger_than_discord_allows(tmp_path):
+    base = tmp_path / "yt-dlp"
+    write_state(base, NEW)
+    service = YouTubeService(max_duration_s=900, max_concurrent=1, updater=YtDlpUpdater(base))
+    # 100 bytes can't hold a minute of audio: without a link upload that's refused …
+    with pytest.raises(UserFacingError, match="too long"):
+        async with service.convert(CANONICAL_TEST_URL, max_bytes=100):
+            pass
+    # … with one, it's converted at full quality for the link.
+    async with service.convert(
+        CANONICAL_TEST_URL, max_bytes=100, link_max_bytes=10_000_000
+    ) as result:
+        assert result.bitrate_kbps == 192
+        assert result.size_bytes == len(b"ID3fake")

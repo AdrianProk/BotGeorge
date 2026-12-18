@@ -25,10 +25,10 @@ from george.errors import UserFacingError
 from george.services.youtube import (
     RETRY_BACKOFF_S,
     YtDlpOutdatedError,
-    choose_bitrate,
     explain_download_error,
     format_duration,
     is_retryable_download_error,
+    plan_bitrate,
 )
 
 log = logging.getLogger("george.worker")
@@ -112,6 +112,7 @@ def convert(
     ffmpeg_location: str | None,
     backoff_s: Sequence[float] = RETRY_BACKOFF_S,
     failed_attempts: list[str] | None = None,
+    link_max_bytes: int | None = None,
 ) -> dict[str, Any]:
     failed = failed_attempts if failed_attempts is not None else []
 
@@ -134,12 +135,15 @@ def convert(
             f"That video is too long ({format_duration(duration)}). "
             f"The limit is {format_duration(max_duration_s)}."
         )
-    bitrate = choose_bitrate(duration, max_bytes)
-    if bitrate is None:
+    plan = plan_bitrate(duration, max_bytes, link_max_bytes)
+    if plan is None:
+        limit = link_max_bytes or max_bytes
         raise UserFacingError(
-            f"That video is too long to fit this server's upload limit "
-            f"({max_bytes // (1024 * 1024)} MB)."
+            f"That video is too long, the MP3 wouldn't fit into {limit // (1024 * 1024)} MB."
         )
+    bitrate, _for_link = plan
+    # With a link upload, a file that came out a bit bigger than planned still works.
+    size_limit = link_max_bytes or max_bytes
 
     opts = {
         **_base_opts(ffmpeg_location),
@@ -174,10 +178,10 @@ def convert(
         path = found[0]
 
     size = path.stat().st_size
-    if size > max_bytes:
+    if size > size_limit:
         raise UserFacingError(
-            f"The MP3 came out at {size / (1024 * 1024):.1f} MB, which is too big for "
-            f"this server's upload limit ({max_bytes // (1024 * 1024)} MB)."
+            f"The MP3 came out at {size / (1024 * 1024):.1f} MB, which is too big "
+            f"(the limit is {size_limit // (1024 * 1024)} MB)."
         )
 
     return {
@@ -185,6 +189,7 @@ def convert(
         "title": str(info.get("title") or "audio"),
         "duration_s": duration,
         "bitrate_kbps": bitrate,
+        "size_bytes": size,
     }
 
 
@@ -208,6 +213,7 @@ def main() -> int:
             job.get("ffmpeg_location"),
             backoff_s=[float(x) for x in job.get("retry_backoff_s", RETRY_BACKOFF_S)],
             failed_attempts=failed_attempts,
+            link_max_bytes=job.get("link_max_bytes"),
         )
         result = {"ok": True, **data}
     except UserFacingError as exc:

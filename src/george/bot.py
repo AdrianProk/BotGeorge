@@ -14,6 +14,7 @@ from discord.ext import commands, tasks
 
 from george.config import Settings
 from george.errors import UserFacingError, truncate
+from george.services.dropbox import DropboxService
 from george.services.reddit import RedditService
 from george.services.youtube import YouTubeService
 from george.services.ytdlp_updater import YtDlpUpdater
@@ -80,6 +81,7 @@ class GeorgeBot(commands.Bot):
         )
         self.http_session: aiohttp.ClientSession | None = None
         self.reddit: RedditService | None = None
+        self.dropbox: DropboxService | None = None
         self.started_at = time.time()
 
     # -- lifecycle ---------------------------------------------------------------
@@ -96,6 +98,18 @@ class GeorgeBot(commands.Bot):
             client_id=self.settings.reddit_client_id,
             client_secret=self.settings.reddit_client_secret,
         )
+        if self.settings.dropbox_configured:
+            self.dropbox = DropboxService(
+                self.http_session,
+                app_key=self.settings.dropbox_app_key or "",
+                app_secret=self.settings.dropbox_app_secret or "",
+                refresh_token=self.settings.dropbox_refresh_token or "",
+                keep_days=self.settings.dropbox_keep_days,
+            )
+            log.info(
+                "Dropbox is set up: MP3s too big for Discord are shared as links (kept %d days)",
+                self.settings.dropbox_keep_days,
+            )
 
         for ext in EXTENSIONS:
             if ext == "george.cogs.mp3" and not self.ffmpeg_available():

@@ -12,15 +12,50 @@ from discord.ext import commands
 from george.bot import guild_upload_limit, upload_limit
 from george.cogs.sources import find_youtube_url, replied_message, youtube_url_in_message
 from george.errors import UserFacingError, truncate
-from george.services.youtube import format_duration
+from george.services.youtube import Mp3Result, format_duration
 
 Send = Callable[..., Awaitable[Any]]
 
 if TYPE_CHECKING:
     from george.bot import GeorgeBot
+    from george.services.dropbox import DropboxService
 
 
 MISSING_LINK = "Put a YouTube link behind the command, or reply to a message that has one."
+
+
+def _mb(size: int) -> str:
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+async def deliver(
+    send: Send, result: Mp3Result, max_bytes: int, dropbox: DropboxService | None
+) -> None:
+    """Attach the MP3 if it fits into Discord, otherwise share a Dropbox link."""
+    caption = (
+        f"**{discord.utils.escape_markdown(result.title)}** "
+        f"({format_duration(result.duration_s)}, {result.bitrate_kbps} kbps)"
+    )
+    if result.size_bytes <= max_bytes or dropbox is None:
+        try:
+            await send(
+                truncate(f"Here is your Mp3 :) {caption}"),
+                file=discord.File(result.path, filename=result.filename),
+            )
+            return
+        except discord.HTTPException as exc:
+            # 413: bigger than Discord's limit after all (it changes with boosts).
+            if exc.status != 413 or dropbox is None:
+                raise
+    url = await dropbox.share(result.path, result.filename)
+    days = dropbox.keep_days
+    await send(
+        truncate(
+            f"Here is your Mp3 :) {caption}\n"
+            f"It's {_mb(result.size_bytes)}, too big for Discord, so here's a download link "
+            f"(works for {days} day{'s' if days != 1 else ''}): {url}"
+        )
+    )
 
 
 class Mp3(commands.Cog):
@@ -57,14 +92,14 @@ class Mp3(commands.Cog):
                     f"⬆️ yt-dlp updated after a failed download: now {version}"
                 )
 
-            async with youtube.convert(url, max_bytes=max_bytes, on_update=on_update) as result:
-                await send(
-                    truncate(
-                        f"Here is your Mp3 :) **{discord.utils.escape_markdown(result.title)}** "
-                        f"({format_duration(result.duration_s)}, {result.bitrate_kbps} kbps)"
-                    ),
-                    file=discord.File(result.path, filename=result.filename),
-                )
+            dropbox = self.bot.dropbox
+            async with youtube.convert(
+                url,
+                max_bytes=max_bytes,
+                link_max_bytes=dropbox.max_upload_bytes if dropbox else None,
+                on_update=on_update,
+            ) as result:
+                await deliver(send, result, max_bytes, dropbox)
         finally:
             self._busy_users.discard(user_id)
 

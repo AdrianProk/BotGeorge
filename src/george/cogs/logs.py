@@ -57,7 +57,13 @@ class Logs(commands.Cog):
         self.buffer = buffer
         settings = bot.settings
         self.redact = Redactor(
-            [settings.discord_token, settings.reddit_client_secret, settings.reddit_client_id]
+            [
+                settings.discord_token,
+                settings.reddit_client_secret,
+                settings.reddit_client_id,
+                settings.dropbox_app_secret,
+                settings.dropbox_refresh_token,
+            ]
         )
 
     @commands.hybrid_command(

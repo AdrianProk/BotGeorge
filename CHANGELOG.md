@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 – big MP3s via Dropbox
+
+### Added
+- MP3s that don't fit into Discord's upload limit are uploaded to Dropbox and sent as a
+  link, at full quality (192 kbps). Songs that fit into Discord at 128 kbps or better
+  are still sent as files. Optional: set `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and
+  `DROPBOX_REFRESH_TOKEN` (`python -m george.dropbox_setup` gets them and saves them).
+- Uploads live in George's own app folder and are deleted after `DROPBOX_KEEP_DAYS`
+  (default 7). If Discord refuses a file as too big, the link is used instead.
+
 ## 1.4.0 – owner-only logs command
 
 ### Added

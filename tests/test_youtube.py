@@ -94,7 +94,7 @@ async def test_convert_cleans_up_and_limits_concurrency(monkeypatch):
     peak = 0
     seen_dirs = []
 
-    async def fake_job(url, tmp, max_bytes):
+    async def fake_job(url, tmp, max_bytes, link_max_bytes=None):
         nonlocal running, peak
         running += 1
         peak = max(peak, running)

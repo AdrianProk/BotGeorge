@@ -42,6 +42,9 @@ SHORT_HOSTS = {"youtu.be", "www.youtu.be"}
 PATH_STYLES = {"shorts", "live", "embed", "v"}
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 BITRATES_KBPS = (192, 160, 128, 96, 64)
+# Below this an MP3 starts to sound noticeably worse. When a link upload (Dropbox) is
+# set up, songs that would need less to fit into Discord are uploaded at full quality.
+MIN_ATTACH_KBPS = 128
 
 # Folder that contains the `george` package, so the worker can import it even
 # when the bot runs from a source checkout (George.py) without being installed.
@@ -104,6 +107,7 @@ class Mp3Result:
     bitrate_kbps: int
     ytdlp_version: str
     attempts: int = 1
+    size_bytes: int = 0
 
 
 def normalize_youtube_url(raw: str) -> str | None:
@@ -142,6 +146,25 @@ def choose_bitrate(duration_s: float, max_bytes: int, headroom: float = 0.9) -> 
         if kbps <= budget_kbps:
             return kbps
     return None
+
+
+def plan_bitrate(
+    duration_s: float, max_bytes: int, link_max_bytes: int | None = None
+) -> tuple[int, bool] | None:
+    """Bitrate for a video and whether the result goes out as a link instead of a file.
+
+    Without a link upload (`link_max_bytes` None) the best bitrate that fits into
+    Discord is used, down to 64 kbps. With one, anything that would drop below
+    MIN_ATTACH_KBPS is converted for the link instead (up to `link_max_bytes`).
+    None means it doesn't fit anywhere.
+    """
+    fits = choose_bitrate(duration_s, max_bytes)
+    if link_max_bytes is None or (fits is not None and fits >= MIN_ATTACH_KBPS):
+        return (fits, False) if fits is not None else None
+    for_link = choose_bitrate(duration_s, link_max_bytes)
+    if for_link is None or (fits is not None and for_link <= fits):
+        return (fits, False) if fits is not None else None
+    return for_link, True
 
 
 def safe_filename(title: str, extension: str = ".mp3") -> str:
@@ -207,9 +230,14 @@ class YouTubeService:
         url: str,
         *,
         max_bytes: int,
+        link_max_bytes: int | None = None,
         on_update: Callable[[str], Awaitable[None]] | None = None,
     ) -> AsyncIterator[Mp3Result]:
         """Download `url` as MP3. The file is deleted when the `async with` block ends.
+
+        `max_bytes` is Discord's upload limit. With `link_max_bytes` (a link upload such
+        as Dropbox is set up) long songs keep their quality and may come out bigger
+        than `max_bytes`, up to `link_max_bytes`; check `result.size_bytes`.
 
         `on_update(version)` is awaited if yt-dlp had to be updated during the job.
         """
@@ -221,7 +249,7 @@ class YouTubeService:
         try:
             async with self._semaphore:
                 try:
-                    result = await self._run_job(url, tmp, max_bytes)
+                    result = await self._run_job(url, tmp, max_bytes, link_max_bytes)
                 except YtDlpOutdatedError:
                     new_version = (
                         await self.updater.update_if_available(forced=True)
@@ -233,7 +261,7 @@ class YouTubeService:
                     if on_update:
                         await on_update(new_version)
                     _empty_dir(tmp)
-                    result = await self._run_job(url, tmp, max_bytes)
+                    result = await self._run_job(url, tmp, max_bytes, link_max_bytes)
             yield result
         finally:
             self._active -= 1
@@ -259,11 +287,14 @@ class YouTubeService:
         env["PYTHONIOENCODING"] = "utf-8"
         return env
 
-    async def _run_job(self, url: str, tmp: Path, max_bytes: int) -> Mp3Result:
+    async def _run_job(
+        self, url: str, tmp: Path, max_bytes: int, link_max_bytes: int | None = None
+    ) -> Mp3Result:
         job = {
             "url": url,
             "tmp": str(tmp),
             "max_bytes": max_bytes,
+            "link_max_bytes": link_max_bytes,
             "max_duration_s": self.max_duration_s,
             "ffmpeg_location": self._ffmpeg_location,
             "retry_backoff_s": list(self._retry_backoff_s),
@@ -328,6 +359,7 @@ class YouTubeService:
             bitrate_kbps=int(payload["bitrate_kbps"]),
             ytdlp_version=str(payload.get("ytdlp_version", "?")),
             attempts=len(failed_attempts) + 1,
+            size_bytes=int(payload.get("size_bytes", 0)),
         )
 
 

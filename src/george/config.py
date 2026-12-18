@@ -56,6 +56,15 @@ class Settings:
     mp3_job_timeout_s: int = 600
     ffmpeg_location: str | None = None
 
+    dropbox_app_key: str | None = None
+    dropbox_app_secret: str | None = None
+    dropbox_refresh_token: str | None = None
+    dropbox_keep_days: int = 7
+
+    @property
+    def dropbox_configured(self) -> bool:
+        return bool(self.dropbox_app_key and self.dropbox_app_secret and self.dropbox_refresh_token)
+
     ytdlp_auto_update: bool = True
     ytdlp_update_interval_h: int = 6
     ytdlp_channel: str = "stable"
@@ -204,6 +213,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         mp3_max_concurrent=_int(env.get("MP3_MAX_CONCURRENT"), 2, "MP3_MAX_CONCURRENT"),
         mp3_job_timeout_s=_int(env.get("MP3_JOB_TIMEOUT_S"), 600, "MP3_JOB_TIMEOUT_S", minimum=30),
         ffmpeg_location=_find_ffmpeg(env),
+        dropbox_app_key=(env.get("DROPBOX_APP_KEY") or "").strip() or None,
+        dropbox_app_secret=(env.get("DROPBOX_APP_SECRET") or "").strip() or None,
+        dropbox_refresh_token=(env.get("DROPBOX_REFRESH_TOKEN") or "").strip() or None,
+        dropbox_keep_days=_int(env.get("DROPBOX_KEEP_DAYS"), 7, "DROPBOX_KEEP_DAYS"),
         ytdlp_auto_update=_bool(env.get("YTDLP_AUTO_UPDATE"), True),
         ytdlp_update_interval_h=_int(
             env.get("YTDLP_UPDATE_INTERVAL_H"), 6, "YTDLP_UPDATE_INTERVAL_H"
