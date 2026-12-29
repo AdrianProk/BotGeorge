@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # George, the creepy gargoyle – portable image for linux/amd64 and linux/arm64.
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
